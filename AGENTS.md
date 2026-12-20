@@ -3,9 +3,10 @@
 Sliver headless operator — runs a command set once per host as sessions connect.
 Linux targets. See `README.md` for usage; this file is what you can't infer.
 
-Baseline: Sliver 1.8.0 (Nix flake main, commit `42770b9`); `sliver/` and the
-regenerated stubs in `pylibs/sliver/pb` match it. The RPCs/handlers used here
-are identical to 1.7.7; 1.8.0 adds hostmetrics RPCs and newer toolchains.
+Baseline: Sliver 1.8.0 (Nix flake main, commit `42770b9`); the sibling
+`../sliver` checkout and the generated stubs in `pylibs/sliver/pb` match it.
+The RPCs/handlers used here are identical to 1.7.7; 1.8.0 adds hostmetrics
+RPCs and newer toolchains.
 
 ## Environment: Nix is mandatory
 
@@ -23,10 +24,13 @@ same crash from an ABI mismatch. grpcio comes from nixpkgs, built against this
 system's toolchain. Don't work around this; use the shell.
 
 ```bash
-nix-shell                                    # python 3.14 + grpcio 1.83.1, PYTHONPATH=./pylibs
-SLIVER_SRC=/path/to/sliver ./scripts/setup.sh
+nix-shell                                    # python 3.14 + grpcio, PYTHONPATH=./pylibs
+./scripts/setup.sh                           # uses ../sliver by default
 python sliver_operator.py
 ```
+
+`scripts/setup.sh --sliver /path/to/sliver` (or `SLIVER_SRC=...`) overrides the
+checkout path.
 
 `shellHook` puts `./pylibs` on `PYTHONPATH`. Don't `sys.path` hack around that.
 
@@ -37,12 +41,15 @@ find the stubs.
 
 ## Regenerating stubs
 
-`sliver/` is a vendored Sliver checkout; `pylibs/` is the sliver-py install plus
-**regenerated** protobuf stubs. Neither is source — never hand-edit `pylibs/`.
+`../sliver` is the separate Sliver checkout; `pylibs/` is the local sliver-py
+install plus **regenerated** protobuf stubs. Neither is source — never
+hand-edit `pylibs/`.
 
-Rerun `scripts/setup.sh` whenever the Sliver protos change (including after
-pulling the `sliver/` clone). It requires `SLIVER_SRC` and must run inside
-`nix-shell`.
+`./scripts/setup.sh` builds the generator with Nix (`default.nix`), runs it
+against `../sliver/protobuf` (or `--sliver`/`SLIVER_SRC`), and copies the
+result into `pylibs/sliver/pb`. Rerun it whenever the Sliver protos change,
+including after pulling the `../sliver` checkout. It must run inside
+`nix-shell` (for pip/grpc); the generation step itself is `nix-build`.
 
 **Regeneration adds missing RPCs; it does not fix stale field references in
 sliver-py's high-level methods.** Those still break against current protos —
@@ -127,5 +134,5 @@ the exec question from loader/ABI issues.
 ## Secrets
 
 `operator.cfg` holds a client private key, cert and API token **in plaintext**.
-`.gitignore` excludes it, but this directory is not a git repo — don't add one
-without also confirming that's still what you want.
+`.gitignore` excludes it. This directory is a git repo: keep `operator.cfg`,
+`operator.db`, and `pylibs/` ignored, and don't commit them.

@@ -5,32 +5,40 @@ connect. Linux targets only.
 
 Written against [Sliver](https://github.com/BishopFox/sliver) 1.8.0 and
 [sliver-py](https://github.com/moloch--/sliver-py) 0.0.19, with the protobuf
-stubs regenerated from the pinned 1.8.0 checkout in `sliver/`.
+stubs regenerated from the separate Sliver checkout at `../sliver` (or
+`$SLIVER_SRC`) by the Nix derivation in `default.nix`.
 
 ---
 
 ## 1.8.0 baseline
 
-`sliver/` and the generated stubs track the Nix flake's 1.8.0 main-branch
-revision (`42770b9`); upstream has no v1.8.0 release tag yet (latest release
-1.7.9). The RPCs/handlers this operator uses are byte-identical to 1.7.7.
-1.8.0 adds hostmetrics RPCs and newer embedded toolchains, none of which this
-operator uses. The live checks below were originally run on 1.7.7; re-run them
-against 1.8.0 before relying on them.
+The sibling `../sliver` checkout and the generated stubs are expected to
+match the Nix flake's 1.8.0 main-branch revision (`42770b9`); upstream has no
+v1.8.0 release tag yet (latest release 1.7.9). The RPCs/handlers this operator
+uses are byte-identical to 1.7.7. 1.8.0 adds hostmetrics RPCs and newer
+embedded toolchains, none of which this operator uses. The live checks below
+were originally run on 1.7.7; re-run them against 1.8.0 before relying on them.
 
 ---
 
 ## Quick start
 
+The Sliver checkout is split out of this repo. `scripts/setup.sh` builds the
+stubs with the Nix derivation in `default.nix`, then installs them into the
+local, ignored `pylibs/` directory. This repo tracks source only.
+
 ```bash
 nix-shell                                    # python + grpcio, built from nixpkgs
-SLIVER_SRC="$PWD/sliver" ./scripts/setup.sh
+./scripts/setup.sh                           # uses ../sliver by default
 
 cp /path/to/your/operator.cfg .              # from: sliver-server operator -n <name> -l <ip>
 $EDITOR tasks.py                             # define TASKS
 
 python sliver_operator.py
 ```
+
+Use `./scripts/setup.sh --sliver /path/to/sliver` (or `SLIVER_SRC=...`) if the
+Sliver checkout is not the sibling `../sliver`.
 
 Everything resolves relative to the current directory:
 
@@ -144,8 +152,13 @@ python sliver_operator.py -v               # debug logging
 | `operator_core.py`   | `Task`, `exec_cmd`, `MemfileRunner`, `HostOperator` |
 | `tasks.py`           | yours — drop in a file defining `TASKS` |
 | `shell.nix`          | python + grpcio from nixpkgs |
-| `scripts/setup.sh`   | installs sliver-py, regenerates protobuf stubs |
-| `pylibs/`            | vendored install + generated stubs (not tracked) |
+| `default.nix`        | Nix derivation that generates the stubs from Sliver protos |
+| `scripts/setup.sh`   | installs sliver-py, builds the Nix generator, installs stubs |
+| `scripts/generate_protos.py` | protoc/import rewrite used by `default.nix` |
+| `pylibs/`            | local sliver-py install + generated stubs (ignored) |
+
+`../sliver` is the separate Sliver checkout; it is not part of this repo.
+Generated stubs are build artifacts and are not committed.
 
 ---
 
@@ -197,7 +210,16 @@ Verified in the current nix-shell: `grpcio 1.85.1 | protobuf 7.36.2 | python 3.1
 sliver-py ships stubs generated in 2023 against upstream Sliver. They're stale
 two ways: they predate ~70 RPCs (including the memfiles ones), and they were
 built by a protoc old enough that protobuf ≥ 4 can't load them.
-`scripts/setup.sh` regenerates all 200 from your checkout.
+
+`./scripts/setup.sh` installs sliver-py, builds the generator with the Nix
+derivation in `default.nix`, runs it against `../sliver/protobuf` (or the
+`--sliver`/`SLIVER_SRC` checkout), and copies the result into ignored
+`pylibs/sliver/pb`. The derivation uses `grpcio-tools` from the same
+`<nixpkgs>` as `shell.nix`. You can also build it directly:
+
+```bash
+nix-build default.nix --arg sliverProto ../sliver/protobuf --no-out-link
+```
 
 **Regeneration fixes missing RPCs, not stale field references.** sliver-py's
 high-level methods still break where the current proto removed a field — see
