@@ -436,7 +436,9 @@ Details and caveats:
 - `interpreter=` requires `fileless=True`; `Task()` raises `ValueError`
   otherwise.
 - `interpreter` is a single command string resolved on the target, such as
-  `"sh"`, `"bash"`, `"fish"`, `"ash"`, `"python3"`, or `"/bin/bash"`.
+  `"sh"`, `"bash"`, `"fish"`, `"ash"`, `"python3"`, or `"/bin/bash"`. If the
+  target's PATH does not resolve the name, use an absolute path such as
+  `"/bin/sh"` or `"/usr/bin/python3"`.
 - This assumes the interpreter supports `-c COMMAND`; sh/bash/fish/ash and
   Python do. Interpreters with different flags (for example `ruby -e` or
   `node -e`) are not covered; use a `custom_task()` with `exec_cmd()` for
