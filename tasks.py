@@ -58,4 +58,9 @@ TASKS = [
 
     # Background: return the pid immediately.
     # Task("scanner", "-q", background=True, stdout="/tmp/scan.log"),
+
+    # Fileless execution: stage the payload (local to the operator host) into
+    # an anonymous memfd on the target and exec it without writing to disk.
+    # Linux-only; non-Linux hosts self-skip this task.
+    Task("./payloads/probe", "--verbose", fileless=True, stdout="/tmp/probe.log"),
 ]
