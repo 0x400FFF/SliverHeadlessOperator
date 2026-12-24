@@ -40,6 +40,14 @@ MAX_CONCURRENT_HOSTS = 4
 COMMAND_TIMEOUT = 120
 
 
+def _format_os_error(exc: OSError) -> str:
+    """Render an OSError concisely, without a traceback."""
+    message = exc.strerror or str(exc)
+    if exc.filename is not None and str(exc.filename) not in message:
+        message = f"{message}: {exc.filename}"
+    return message
+
+
 class FixedTimeoutSession(InteractiveSession):
     """InteractiveSession with the nanosecond timeout bug patched.
 
@@ -559,6 +567,14 @@ class HostOperator:
             # on the next connection instead of being written off entirely.
             try:
                 output = await task.run(sess, ctx)
+            except OSError as exc:
+                log.error(
+                    "task %s failed for host %s: %s",
+                    task.task_key,
+                    host_uuid,
+                    _format_os_error(exc),
+                )
+                continue
             except Exception:
                 log.exception("task %s failed for host %s", task.task_key, host_uuid)
                 continue
