@@ -24,6 +24,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from sliver import InteractiveSession, SliverClient
 from sliver.pb.sliverpb import sliver_pb2
+from grpc import RpcError
 
 log = logging.getLogger("sliver_operator")
 
@@ -45,6 +46,17 @@ def _format_os_error(exc: OSError) -> str:
     message = exc.strerror or str(exc)
     if exc.filename is not None and str(exc.filename) not in message:
         message = f"{message}: {exc.filename}"
+    return message
+
+
+def _format_rpc_error(exc: RpcError) -> str:
+    """Render a gRPC RpcError concisely, without a traceback."""
+    code = exc.code() if hasattr(exc, "code") else None
+    details = exc.details() if hasattr(exc, "details") else ""
+    name = getattr(code, "name", None) or (str(code) if code is not None else "")
+    message = f"RPC {name}" if name else "RPC error"
+    if details:
+        message = f"{message}: {details}"
     return message
 
 
@@ -454,6 +466,18 @@ class MemfileRunner:
                     sess._request(sliver_pb2.MemfilesRmReq(Fd=fd)),
                     timeout=sess.timeout,
                 )
+            except OSError as exc:
+                log.error(
+                    "failed to close memfd %s on implant: %s",
+                    fd,
+                    _format_os_error(exc),
+                )
+            except RpcError as exc:
+                log.error(
+                    "failed to close memfd %s on implant: %s",
+                    fd,
+                    _format_rpc_error(exc),
+                )
             except Exception:
                 log.exception("failed to close memfd %s on implant", fd)
 
@@ -573,6 +597,14 @@ class HostOperator:
                     task.task_key,
                     host_uuid,
                     _format_os_error(exc),
+                )
+                continue
+            except RpcError as exc:
+                log.error(
+                    "task %s failed for host %s: %s",
+                    task.task_key,
+                    host_uuid,
+                    _format_rpc_error(exc),
                 )
                 continue
             except Exception:
