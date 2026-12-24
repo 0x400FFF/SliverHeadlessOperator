@@ -17,12 +17,17 @@ custom_task() functions can read it from ctx:
 
     custom_task("describe", describe, store="description")
 
+task arguments.
 Task arguments themselves are literal; ctx is not substituted into them.
 Use custom_task() when a later command needs an earlier value.
 
 custom_task() runs Python instead of one command. Return a string to log/store
 it, or return a dict to set several variables at once. Functions may be sync
 or async.
+
+Fileless tasks stage a local executable in a memfd. For interpreted scripts,
+add interpreter="sh" / "python3" / ... so the local file is passed to that
+interpreter via -c instead (no target file is written).
 
 Each task runs once per host. operator.db remembers what already ran; use
 --forget <host-uuid> to re-run a host.
@@ -63,4 +68,8 @@ TASKS = [
     # an anonymous memfd on the target and exec it without writing to disk.
     # Linux-only; non-Linux hosts self-skip this task.
     Task("./payloads/probe", "--verbose", fileless=True, stdout="/tmp/probe.log"),
+
+    # Fileless interpreted script: run a local script through interpreter's
+    # -c instead of a memfd (sh/bash/fish/ash/python support -c).
+    # Task("./payloads/probe.py", "arg", fileless=True, interpreter="python3"),
 ]

@@ -75,6 +75,10 @@ class Task:
     (leading/trailing whitespace stripped). For background=True it saves the
     pid instead. If the command exits non-zero and default is set, default is
     stored instead.
+
+    With fileless=True and interpreter="sh" (or python3, bash, fish, ash, ...),
+    the local payload is read as UTF-8 text and run as
+    `<interpreter> -c <script> *args` instead of being staged in a memfd.
     """
 
     path: str
@@ -83,6 +87,7 @@ class Task:
     stderr: str
     background: bool
     fileless: bool
+    interpreter: str
     is_ioc: bool
     key: str
     store: str
@@ -96,6 +101,7 @@ class Task:
         stderr: str = "",
         background: bool = False,
         fileless: bool = False,
+        interpreter: str = "",
         key: str = "",
         store: str = "",
         default: str = "",
@@ -109,12 +115,19 @@ class Task:
                     f"Task() argument must be a string, got {arg!r} "
                     f"({type(arg).__name__})"
                 )
+        if not isinstance(interpreter, str):
+            raise TypeError(
+                f"Task() interpreter must be a string, got {type(interpreter).__name__}"
+            )
+        if interpreter and not fileless:
+            raise ValueError("Task() interpreter= requires fileless=True")
         self.path = path
         self.args = args
         self.stdout = stdout
         self.stderr = stderr
         self.background = background
         self.fileless = fileless
+        self.interpreter = interpreter
         self.is_ioc = is_ioc
         self.key = key
         self.store = store
@@ -124,6 +137,8 @@ class Task:
     def task_key(self) -> str:
         """Dedup identity. Persisted in the state DB, so keep it stable."""
         cmd = shlex.join([self.path, *self.args])
+        if self.interpreter:
+            cmd += f" [interpreter={self.interpreter}]"
         if not self.store:
             return self.key or cmd
         # Include store so renaming the variable re-runs the task instead of
@@ -134,7 +149,9 @@ class Task:
         if self.fileless:
             if getattr(sess, "_session", None) is not None and sess.os.lower() != "linux":
                 return f"skipped: fileless is Linux-only (host is {sess.os})"
-            result = await MemfileRunner(self.path, is_ioc=self.is_ioc).run(
+            result = await MemfileRunner(
+                self.path, is_ioc=self.is_ioc, interpreter=self.interpreter
+            ).run(
                 sess,
                 args=list(self.args),
                 stdout_path=self.stdout,
@@ -336,9 +353,15 @@ class MemfileRunner:
     UnknownMessageType.
     """
 
-    def __init__(self, payload_path: str, is_ioc: bool = True):
+    def __init__(
+        self,
+        payload_path: str,
+        is_ioc: bool = True,
+        interpreter: str = "",
+    ):
         self.payload_path = payload_path
         self.is_ioc = is_ioc
+        self.interpreter = interpreter
 
     async def run(
         self,
@@ -351,6 +374,24 @@ class MemfileRunner:
     ) -> ExecResult:
         with open(self.payload_path, "rb") as fh:
             payload = fh.read()
+
+        if self.interpreter:
+            # Scripts do not execute reliably from a memfd path: the kernel
+            # hands the path to the interpreter, which then has to reopen it
+            # (and the memfd may be close-on-exec). Pass the script text to
+            # the interpreter via -c instead; nothing is staged on the target.
+            script = payload.decode("utf-8")
+            return await exec_cmd(
+                sess,
+                self.interpreter,
+                "-c",
+                script,
+                *(args or []),
+                stdout_path=stdout_path,
+                stderr_path=stderr_path,
+                background=background,
+            )
+
         stub = sess._stub
 
         added = await stub.MemfilesAdd(

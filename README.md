@@ -293,6 +293,7 @@ Task("cat", "/etc/os-release", store="os_release", default="unknown")
 | `stderr` | `""` | If set, also write stderr to this path **on the target**. |
 | `background` | `False` | Start and return the pid immediately instead of waiting. |
 | `fileless` | `False` | Stage the local payload into an anonymous memfd on the target, chmod it, execute it, then remove the memfd. Linux only. |
+| `interpreter` | `""` | With `fileless=True`, run the local payload as a script via `<interpreter> -c <script> *args` instead of staging it in a memfd. Requires `fileless=True`; intended for interpreters that support `-c` (sh, bash, fish, ash, python3, ...). |
 | `store` | `""` | Save stdout (or pid for `background=True`) into `ctx[store]`. |
 | `default` | `""` | Value stored by `store` when the command exits non-zero; without it, `store` saves `""` and logs a warning. |
 | `key` | `""` | Override the dedup identity. Default is the shell-joined command, plus `[store=...]` if `store` is set. |
@@ -321,7 +322,8 @@ Task("cat", "/etc/os-release", store="os_release", default="unknown")
 - A normal `Task`'s key is `shlex.join([path, *args])`, e.g.
   `uname -sr`. Setting `store=` appends ` [store=name]`, so renaming the
   variable causes the task to run again instead of silently leaving the new
-  name unset.
+  name unset. Setting `interpreter=` appends ` [interpreter=name]`, so the
+  script variant is distinct from direct execution or a different interpreter.
 - `key=` replaces the computed key. Use it when you want to change command
   arguments or a store name without causing a re-run; keep keys stable because
   they are persisted in `operator.db`.
@@ -400,6 +402,55 @@ Important details:
   completed task).
 - The memfd is removed in a `finally` block, even after a foreground run; a
   backgrounded child continues running from its own reference.
+
+### Interpreted scripts (`interpreter=`)
+
+`fileless=True` by itself is for directly executable payloads (ELF binaries).
+An interpreted script cannot reliably be executed from a memfd path: the
+kernel passes `/proc/self/fd/<fd>` to the interpreter, and the interpreter has
+to reopen that path in its own process after exec (the fd may be
+close-on-exec). A script without a shebang is not executable at all.
+
+Set `interpreter=` to run a local script as text through an interpreter's
+`-c` option instead. The operator reads the local file, decodes it as UTF-8,
+and sends:
+
+```text
+<interpreter> -c <script text> <Task args...>
+```
+
+No memfd is created and no file is written to the target.
+
+```python
+# Run a local shell script without writing it to the target.
+Task("./payloads/probe.sh", "probe.sh", "--verbose",
+     fileless=True, interpreter="sh")
+
+# Python script: args become sys.argv[1:].
+Task("./payloads/probe.py", "hello",
+     fileless=True, interpreter="python3")
+```
+
+Details and caveats:
+
+- `interpreter=` requires `fileless=True`; `Task()` raises `ValueError`
+  otherwise.
+- `interpreter` is a single command string resolved on the target, such as
+  `"sh"`, `"bash"`, `"fish"`, `"ash"`, `"python3"`, or `"/bin/bash"`.
+- This assumes the interpreter supports `-c COMMAND`; sh/bash/fish/ash and
+  Python do. Interpreters with different flags (for example `ruby -e` or
+  `node -e`) are not covered; use a `custom_task()` with `exec_cmd()` for
+  those.
+- Arguments follow the interpreter's `-c` convention. For Python, `Task` args
+  become `sys.argv[1:]`. For POSIX shells, the first argument after the
+  script is `$0` and the rest are `$1...`; pass an explicit script name/`$0`
+  first if the script reads positional parameters, as in the `"probe.sh"`
+  example above.
+- The script is passed on the command line, so very large scripts are limited
+  by the target's argv size limit. The script must be valid UTF-8.
+- `stdout=`, `stderr=`, `background=`, and `store=` work the same way as for
+  other tasks. A background script returns the interpreter's pid immediately
+  and keeps running after the operator finishes the task.
 
 ---
 
